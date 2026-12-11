@@ -1,0 +1,11 @@
+# Downloaded data & model checkpoints
+lab3_resources/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+
+# Jupyter / Python
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
