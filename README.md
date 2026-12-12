@@ -23,6 +23,12 @@ Both `TransformerNMT` and `Seq2SeqLSTM` expose the exact same 3 methods so train
 1. `logits, attn_info = model(src_ids, tgt_in_ids, src_pad_mask)`
 2. `enc_state = model.encode(src_ids, src_pad_mask)`
 3. `next_logits, dec_state, step_attn = model.decode_step(tgt_prefix_ids, enc_state, src_pad_mask, dec_state)`
+4. Only for models with a recurrent decoder state (the LSTM): `dec_state = model.reorder_dec_state(dec_state, beam_idx)` — used by beam search to keep the state of the surviving beams.
+
+## Status
+
+- **Part 1 (Transformer): done** — Sections 1–4, the shared beam search / BLEU / attention-plot functions in Section 6, and the Transformer experiments & results in Section 7. Full walkthrough, decisions, results and how to reproduce: [`TRANSFORMER_PART.md`](./TRANSFORMER_PART.md).
+- Part 2 (Bi-LSTM, Section 5): to do (Person 3). `fit_model`, `beam_search_decode` and `evaluate_corpus_bleu` already work for any model that follows the contract above.
 
 ---
 
