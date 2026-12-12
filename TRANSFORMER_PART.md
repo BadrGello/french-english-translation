@@ -8,6 +8,15 @@ plotting functions in Section 6, and the Transformer experiments and results in 
 **Headline result:** the final Transformer (lab baseline with `hidden_size=128`) reaches **54.85 test BLEU**
 (beam k=5), compared with 45.00 for the lab baseline (§5).
 
+**Files**
+
+| Path | What it is |
+| :--- | :--- |
+| `NLP_Lab_3_Seq2Seq_NMT.ipynb` | the code (team notebook, outputs cleared) |
+| `checkpoints/transformer_hidden_128.pt` | the trained final Transformer, ready for the live test (§6.1) |
+| `results/NLP_Lab_3_Seq2Seq_NMT_executed.ipynb` | the full Colab run with every output and figure |
+| `results/*.png` | the figures used below |
+
 ---
 
 ## 1. What was implemented (requirement → where)
@@ -29,7 +38,7 @@ plotting functions in Section 6, and the Transformer experiments and results in 
 | Beam search (Note 6) | `beam_search_decode` | Section 6 |
 | BLEU (Note 6) | `evaluate_corpus_bleu` (sacrebleu) | Section 6 |
 | Attention visualization (Note 7) | `plot_attention_heatmap`, `show_transformer_attention` | Sections 6, 7 |
-| Live test (Note 9) | `normalize_french` + `translate("...")` | Sections 1, 7 |
+| Live test (Note 9) | `normalize_french`, `translate(model, "...")`, saved checkpoint | Sections 1, 6, 7 |
 
 `transformers` is only used to load the tokenizers (Note 1).
 
@@ -46,15 +55,15 @@ src_embedding  = token emb + learned position emb      (B, S, d)
   ▼
 enc_out                                                 (B, S, d)
   │
-  │   tgt_in = [<s>, I, am, ...]  (training: teacher forcing / inference: the prefix generated so far)
+  │   tgt_in = [<s>, i, am, ...]  (training: teacher forcing / inference: the prefix generated so far)
   │   tgt_embedding                                     (B, T, d)
   │   3 × DecoderLayer: causal self-attn → Add&Norm → cross-attn(enc_out) → Add&Norm → FFN → Add&Norm
   ▼
 logits = y @ E_tgtᵀ  (tied output projection)          (B, T, V_en)
-  │ training: cross-entropy vs tgt_out = [I, am, ..., </s>] (pads ignored)
+  │ training: cross-entropy vs tgt_out = [i, am, ..., </s>] (pads ignored)
   │ inference: beam search over decode_step() until </s>
   ▼
-"I am a student."
+"i am a student ."
 ```
 
 ---
@@ -134,6 +143,8 @@ cross-attn, `(B,1,T,T)` causal ∧ target-padding for decoder self-attn.
 * **BLEU** = `sacrebleu.corpus_bleu(hypotheses, [references])` on detokenized text.
 * **Attention plots**: for a test sentence, last-layer cross-attention per head, plus encoder
   self-attention and decoder causal self-attention (averaged over heads).
+* **`translate(model, fr_text)`** = `normalize_french` → beam search (k=5) → `decode_sentence`; it works for
+  any model and is what to use in the live test.
 
 ---
 
@@ -147,8 +158,8 @@ cross-attn, `(B,1,T,T)` causal ∧ target-padding for decoder self-attn.
 | 4 | Embeddings initialized `N(0, 0.02)`, embeddings not multiplied by √d. | Stable start with weight tying (BERT/GPT-2 practice). |
 | 5 | Decoder self-attention masks target `<pad>` keys as well as future positions. | The lab says padding must be ignored by attention. (Causality alone would already hide them for real tokens.) |
 | 6 | Optimizer Adam (no schedule/warm-up), gradient clipping 1.0. | Lab only fixes the learning rate; this is the simplest stable choice. |
-| 7 | Model selection by lowest validation loss over the epochs. | Standard; avoids reporting an over-fitted last epoch. |
-| 8 | Model selection uses only the validation split: best-epoch validation loss and greedy validation BLEU (all 485 sentences). Stage 2 combines every single change that beat the baseline's validation BLEU. | Keeps the test split untouched for the final numbers; the rule is automatic, so the notebook runs end to end without manual edits. |
+| 7 | Within a run, the saved checkpoint is the epoch with the lowest validation loss. Across runs, the final model is the one with the best greedy validation BLEU (all 485 sentences). | The test split stays untouched until the final numbers, and the last (possibly over-fitted) epoch is never reported. |
+| 8 | Stage 2 automatically combines every single change that beat the baseline. | No manual edits between runs, so the notebook runs end to end. (It turned out to be too naive; see §5.2.) |
 | 9 | Beam search length penalty α = 0.7, early stop after k finished hypotheses. | Common defaults; avoids the short-output bias. |
 | 10 | `decode_sentence` instead of `tokenizer.decode`. | The provided tokenizers have no `▁` decoder (found when the first run produced `▁i ▁m ...` and BLEU ≈ 0). |
 | 11 | Live-test input is normalized with `normalize_french`. | The training data is lowercase, accent-free, with split punctuation; raw input must match it. |
@@ -248,26 +259,26 @@ spread out, mixing context into every source token.
 
 ## 6. How to run and reproduce
 
-**Full run (about 35–45 min on a Colab T4):**
-1. Open `NLP_Lab_3_Seq2Seq_NMT.ipynb` in Google Colab and choose **Runtime → Change runtime type → T4 GPU**.
-2. **Runtime → Run all.** Section 0 installs packages and downloads the dataset and tokenizers from the lab
-   Google Drive folder. Section 7 runs the sweep, picks the final model, and prints test BLEU, plots and demo
-   translations. Every run is seeded (`set_seed(42)`), so results are reproducible up to GPU nondeterminism.
-3. Checkpoints are written to `./checkpoints/transformer_<run>.pt` (git-ignored). The final one is
-   `transformer_hidden_128.pt`.
+### 6.1 Live test with the committed checkpoint (about 2 minutes, no training)
+1. Open `NLP_Lab_3_Seq2Seq_NMT.ipynb` in Google Colab (a GPU is optional for this).
+2. The repository is private, so Colab can't download the checkpoint by itself. In the **Files** panel, create
+   a folder `checkpoints` and upload `checkpoints/transformer_hidden_128.pt` into it.
+   (Running the notebook locally from a clone needs no upload.)
+3. Run Sections 0–6, then the last cell (**Live test from the saved checkpoint**):
+   ```python
+   live_model = load_transformer("./checkpoints/transformer_hidden_128.pt")
+   translate(live_model, "Je ne suis pas fatigué.")
+   ```
+   Inputs work best when they resemble the training data: short, everyday sentences.
+
+### 6.2 Full reproduction (about 35–45 min on a Colab T4)
+1. **Runtime → Change runtime type → T4 GPU**, then **Runtime → Run all.**
+2. Section 0 installs packages and downloads the dataset and tokenizers from the lab Google Drive folder.
+   Section 7 runs the sweep, picks the final model, and prints test BLEU, plots and demo translations.
+3. Every run is seeded (`set_seed(42)`), so results are reproducible up to GPU nondeterminism. Checkpoints are
+   written to `./checkpoints/transformer_<run>.pt`; only the final one is tracked by git.
 
 **Smoke test (a few minutes):** set `QUICK_RUN = True` at the top of Section 7 (2,000 training pairs, 1 epoch per run).
-
-**Live test (Note 9) without re-running the sweep:**
-1. Keep `checkpoints/transformer_hidden_128.pt` from a run (download it from Colab's file panel, and upload it
-   again in a new session).
-2. Run Sections 0–6, then:
-   ```python
-   tf_model = load_transformer("./checkpoints/transformer_hidden_128.pt")
-   translate("Je ne suis pas fatigué.")   # defined in the last cell (run that cell, or copy the function)
-   ```
-   Retraining only the final model takes about 2 minutes:
-   `fit_model(TransformerNMT(replace(tf_cfg, hidden_size=128, intermediate_size=512)), train_loader, val_loader, 1e-3, 10, "./checkpoints/transformer_hidden_128.pt")`.
 
 ---
 
@@ -283,9 +294,12 @@ spread out, mixing context into every source token.
 | Padding invariance | changing the ids under source `<pad>` does not change the output | ✔ |
 | `decode_step` = `forward` | next-token logits from incremental decoding equal the teacher-forced logits | ✔ |
 | Checkpoint save/load | every evaluation in Section 7 reloads the model from disk via `load_transformer` (architecture rebuilt from the stored config) | ✔ the reloaded models give the reported BLEU; stored epoch/val loss match the training log |
-| End-to-end | whole notebook on Kaggle (smoke test) and twice on Colab (full) | ✔ the first full run exposed the `▁` decoding bug (BLEU ≈ 0.06); after the fix: test BLEU 54.85 |
+| End-to-end | Kaggle smoke run, then two full Colab runs | ✔ The smoke run exposed a cell-ordering bug: the sweep used BLEU before Section 6 defined it, so the experiments moved to Section 7. The first full run exposed the `▁` decoding bug (BLEU ≈ 0.06). After both fixes: test BLEU 54.85. |
 | Normalization / detokenization | `normalize_french` and the `▁` join checked locally on sample strings | ✔ `"J’ai été là, non?"` → `j ai ete la , non ?` |
 
-**Note:** the committed notebook differs from the executed copy in one place: `load_transformer` was moved from
-the Section 7 results cell to Section 4 (next to `load_checkpoint`), so the live test can load a checkpoint
-without re-running the sweep. The function itself is unchanged.
+**Differences between the committed notebook and the executed copy in `results/`.** After the run, the
+live-test code was reorganized. No model, training or evaluation logic changed:
+* `load_transformer` moved from the Section 7 results cell to Section 4, next to `load_checkpoint`.
+* `translate(model, text)` moved to Section 6 (it was `translate(text, model=None)` in the demo cell), and
+  `live_translate_demo` now uses it, so both models get the same input normalization.
+* A final "Live test from the saved checkpoint" cell was added (§6.1).

@@ -1,9 +1,11 @@
 # Downloaded data & model checkpoints
 lab3_resources/
-checkpoints/
+checkpoints/*
 *.pt
 *.pth
 *.ckpt
+# ...except the final trained Transformer, kept for the live test
+!checkpoints/transformer_hidden_128.pt
 
 # Jupyter / Python
 .ipynb_checkpoints/
