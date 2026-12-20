@@ -1,0 +1,6 @@
+PASS checkpoints/lstm/baseline.pt: epoch=5 val_loss=1.161 logits=(1, 1, 3200)
+PASS checkpoints/lstm/dropout_0_1.pt: epoch=4 val_loss=1.136 logits=(1, 1, 3200)
+PASS checkpoints/lstm/hidden_256.pt: epoch=9 val_loss=1.252 logits=(1, 1, 3200)
+PASS checkpoints/lstm/learning_rate_5e-4.pt: epoch=5 val_loss=1.161 logits=(1, 1, 3200)
+PASS checkpoints/lstm/two_layers.pt: epoch=4 val_loss=1.255 logits=(1, 1, 3200)
+PASS checkpoints/transformer_hidden_128.pt: logits=(1, 1, 3200)
