@@ -1,21 +1,24 @@
 # Part 1 — Transformer (French → English): implementation guide
 
 This document explains everything implemented for the **Transformer part** of Lab 3, so you can follow
-(and defend) every line during the discussion. All code is in
-[`NLP_Lab_3_Seq2Seq_NMT.ipynb`](./NLP_Lab_3_Seq2Seq_NMT.ipynb): Sections 1–4, the shared beam search / BLEU /
-plotting functions in Section 6, and the Transformer experiments and results in Section 7. The LSTM (Section 5) is untouched.
+(and defend) every line during the discussion. The code is in
+[`NLP_Lab_3_Seq2Seq_NMT.ipynb`](./NLP_Lab_3_Seq2Seq_NMT.ipynb): Sections 1–4 (data, model, training, checkpoints)
+and Section 7 (results of the final model). Beam search, BLEU and the attention plots are the shared, model-agnostic
+functions of Section 6, written by Person 3 for both models.
 
 **Headline result:** the final Transformer (lab baseline with `hidden_size=128`) reaches **54.85 test BLEU**
-(beam k=5), compared with 45.00 for the lab baseline (§5).
+(beam k=5), compared with 45.00 for the lab baseline (§5). These numbers were measured with the original beam search,
+before Part 2 was added. Re-scored with the current beam search shared with the Bi-LSTM (Section 7.2), the same checkpoint
+gets **54.89** at beam 4 and **54.95** at beam 5; the Bi-LSTM gets 59.37 at beam 4 (§5.5).
 
 **Files**
 
 | Path | What it is |
 | :--- | :--- |
-| `NLP_Lab_3_Seq2Seq_NMT.ipynb` | the code (team notebook, outputs cleared) |
-| `checkpoints/transformer_hidden_128.pt` | the trained final Transformer, ready for the live test (§6.1) |
-| `results/NLP_Lab_3_Seq2Seq_NMT_executed.ipynb` | the full Colab run with every output and figure |
-| `results/*.png` | the figures used below |
+| `NLP_Lab_3_Seq2Seq_NMT.ipynb` | the code (team notebook) |
+| `checkpoints/transformer_hidden_128.pt` | the trained final Transformer, loaded by Section 7 and the live test (§6.1) |
+| `results/NLP_Lab_3_Seq2Seq_NMT_executed.ipynb` | the full Colab run of the notebook **before Part 2 was added**: the hyperparameter sweep (§5) with every output and figure |
+| `results/transformer_*.png` | the figures used below |
 
 ---
 
@@ -34,11 +37,11 @@ plotting functions in Section 6, and the Transformer experiments and results in 
 | Modular sub-modules combined in a single class (Note 5) | `TransformerNMT` | Section 3 |
 | Pad tokens excluded from the loss | `nn.CrossEntropyLoss(ignore_index=pad)` | Section 4 |
 | Saving & loading checkpoints (Note 8) | `save_checkpoint`, `load_checkpoint`, `load_transformer` | Section 4 |
-| Baseline hyperparameters + experiments with justification | 2-stage sweep + final model (§5) | Section 7 |
+| Baseline hyperparameters + experiments with justification | 2-stage sweep (§5), final model reloaded or retrained | earlier run (`results/`), Section 7 |
 | Beam search (Note 6) | `beam_search_decode` | Section 6 |
 | BLEU (Note 6) | `evaluate_corpus_bleu` (sacrebleu) | Section 6 |
-| Attention visualization (Note 7) | `plot_attention_heatmap`, `show_transformer_attention` | Sections 6, 7 |
-| Live test (Note 9) | `normalize_french`, `translate(model, "...")`, saved checkpoint | Sections 1, 6, 7 |
+| Attention visualization (Note 7) | `visualize_attention` (head-averaged), `show_transformer_attention` (per head + self-attention) | Sections 6, 7 |
+| Live test (Note 9) | `normalize_french`, `translate_tf("...")`, `interactive_translate_demo`, saved checkpoint | Sections 1, 6, 7 |
 
 `transformers` is only used to load the tokenizers (Note 1).
 
@@ -130,21 +133,26 @@ cross-attn, `(B,1,T,T)` causal ∧ target-padding for decoder self-attn.
 * Checkpoint contents: model weights, optimizer state (to resume training), epoch, val loss, the model
   config (so `load_transformer(path)` can rebuild the exact architecture) and the loss history.
 
-### 3.6 Beam search, BLEU, attention plots (Section 6)
-* **Beam search** processes the `k` beams of one sentence as one batch. Each step it scores every
-  extension `score + log p(token)`, takes the top `2k`; candidates ending in `</s>` become finished, the
-  best `k` others continue. It stops when `k` hypotheses have finished (or at N tokens) and returns the one
-  with the best length-normalized score `Σ log p / len^α` (`α = length_penalty = 0.7`; without it beam
-  search prefers too-short outputs). Taking `2k` guarantees `k` non-`</s>` candidates. The initial beam
-  scores are `[0, -inf, ...]` so the first step does not produce `k` copies of the same hypothesis.
-  `beam_width=1` is greedy decoding.
-* The functions only use `encode` / `decode_step`, so they are **model-agnostic**; the LSTM only needs to
-  add `reorder_dec_state(dec_state, beam_idx)` for its recurrent state.
-* **BLEU** = `sacrebleu.corpus_bleu(hypotheses, [references])` on detokenized text.
-* **Attention plots**: for a test sentence, last-layer cross-attention per head, plus encoder
-  self-attention and decoder causal self-attention (averaged over heads).
-* **`translate(model, fr_text)`** = `normalize_french` → beam search (k=5) → `decode_sentence`; it works for
-  any model and is what to use in the live test.
+### 3.6 Beam search, BLEU, attention plots (Section 6, shared with Part 2)
+These functions are Person 3's shared implementation; they only use the `encode` / `decode_step` contract, so the
+same code decodes and scores both models.
+* **Beam search** (current version): the input is first normalized with `normalize_french`. Each live hypothesis
+  keeps its own token ids, cumulative log-probability, decoder state and attention rows. Every step expands each
+  live hypothesis with its top `k` tokens (`<s>` and `<pad>` are never allowed), ranks all candidates by the GNMT
+  length-normalized score `Σ log p / ((5 + len) / 6)^α` (`α = length_penalty = 0.7`; without it beam search prefers
+  too-short outputs), keeps the best `k` live ones and moves the ones ending in `</s>` to the finished list. It stops
+  once `k` hypotheses have finished and none of the live ones scores better, or at N tokens. `beam_width=1` is
+  greedy decoding.
+* **The original version** (used for every number in §5): the `k` beams of one sentence ran as one batch, the top
+  `2k` candidates were taken each step, the score was `Σ log p / len^α`, and it stopped after `k` finished
+  hypotheses. Same idea, slightly different length penalty and stopping rule, so scores can differ a little.
+* **BLEU** = `sacrebleu.corpus_bleu(hypotheses, [references])` on detokenized text (`evaluate_corpus_bleu` /
+  `evaluate_bleu`).
+* **Attention plots**: `visualize_attention` shows the last-layer cross-attention averaged over heads (the same view
+  as for the LSTM). Section 7's `show_transformer_attention` adds one panel per head, plus encoder self-attention and
+  decoder causal self-attention (averaged over heads).
+* **Live test**: `translate_tf(fr_text)` in Section 7 = beam search (k=4) on the final Transformer, which includes
+  `normalize_french` and `decode_sentence`. `interactive_translate_demo` (Section 6) shows both models side by side.
 
 ---
 
@@ -160,18 +168,20 @@ cross-attn, `(B,1,T,T)` causal ∧ target-padding for decoder self-attn.
 | 6 | Optimizer Adam (no schedule/warm-up), gradient clipping 1.0. | Lab only fixes the learning rate; this is the simplest stable choice. |
 | 7 | Within a run, the saved checkpoint is the epoch with the lowest validation loss. Across runs, the final model is the one with the best greedy validation BLEU (all 485 sentences). | The test split stays untouched until the final numbers, and the last (possibly over-fitted) epoch is never reported. |
 | 8 | Stage 2 automatically combines every single change that beat the baseline. | No manual edits between runs, so the notebook runs end to end. (It turned out to be too naive; see §5.2.) |
-| 9 | Beam search length penalty α = 0.7, early stop after k finished hypotheses. | Common defaults; avoids the short-output bias. |
+| 9 | Beam search length penalty α = 0.7 (`len^α` in the original version, GNMT `((5 + len)/6)^α` in the current one), early stop once k hypotheses have finished. | Common defaults; avoids the short-output bias. |
 | 10 | `decode_sentence` instead of `tokenizer.decode`. | The provided tokenizers have no `▁` decoder (found when the first run produced `▁i ▁m ...` and BLEU ≈ 0). |
 | 11 | Live-test input is normalized with `normalize_french`. | The training data is lowercase, accent-free, with split punctuation; raw input must match it. |
-| 12 | Beam search / BLEU / heatmap functions were implemented in Section 6 (Person 3's section) in a model-agnostic way. | They are required to produce the Transformer results (Notes 6, 7); Person 3 can reuse them for the LSTM. |
+| 12 | The first beam search / BLEU / heatmap functions were written in Section 6 for the Transformer results; Person 3 later replaced them with the current implementation, also model-agnostic. Section 7 uses the current one. | One shared implementation means both models are decoded and scored the same way. |
 
 ---
 
 ## 5. Experiments and results
 
-All numbers come from one complete run of the notebook on Google Colab (T4 GPU). The executed copy, with every
-output and figure, is [`results/NLP_Lab_3_Seq2Seq_NMT_executed.ipynb`](./results/NLP_Lab_3_Seq2Seq_NMT_executed.ipynb).
-Each epoch takes about 10 s, because the dataset is small.
+All numbers in §5.1–5.4 come from one complete run of the notebook on Google Colab (T4 GPU), made before Part 2 was
+added. The sweep cells and their recorded outputs are in **Section 7.1** of the notebook; the full executed copy of that
+run is [`results/NLP_Lab_3_Seq2Seq_NMT_executed.ipynb`](./results/NLP_Lab_3_Seq2Seq_NMT_executed.ipynb).
+Section 7.2 then scores the final model with the current beam search (§5.5). Each epoch takes about 10 s, because the
+dataset is small.
 
 ### 5.1 Stage 1 — one change at a time (full training split, scored on validation)
 
@@ -255,30 +265,61 @@ Different heads specialize: head 3 looks at `pas` for `m`/`not`, head 1 at `heur
 The decoder self-attention is strictly lower-triangular (the causal mask works). Encoder self-attention is
 spread out, mixing context into every source token.
 
+### 5.5 Re-scoring with the current beam search, and the comparison with the Bi-LSTM
+
+Part 2 replaced the beam search (§3.6), and the Bi-LSTM's **59.37** test BLEU (beam 4; greedy 58.03) was measured
+with the new version. The 54.85 above therefore isn't directly comparable to it. Section 7 of the notebook reloads
+`transformer_hidden_128.pt` and scores it on the test split with the **same** `beam_search_decode` / `evaluate_bleu`
+as the LSTM, at beam 1, 4 and 5 (7.2, step 2). Step 4 prints both models side by side. Its heatmaps (steps 3a, 3b) are
+saved to `results/transformer_attention_test_*.png`, `results/transformer_cross_attention_heads.png` and
+`results/transformer_self_attention.png`.
+
+**Results** (Section 7.2, Colab T4, committed checkpoint; Bi-LSTM numbers from Person 3's run in Section 6):
+
+| Model | Parameters | Greedy (k=1) | Beam k=4 | Beam k=5 |
+| :--- | ---: | ---: | ---: | ---: |
+| Transformer (hidden_128), current beam search | 2,215,936 | 52.87 | **54.89** | 54.95 |
+| Bi-LSTM + attention (dropout_0_1) | 16,040,576 | 58.03 | **59.37** | — |
+
+* The current beam search gives almost the same Transformer score as the original one (54.95 vs 54.85 at beam 5;
+  greedy is identical, 52.87), so the change of decoder is not what separates the two models.
+* With the same decoding and scoring, the Bi-LSTM is about **4.5 BLEU** better at beam 4, with about **7 times** as many
+  parameters. Most of them are in its 512-unit bidirectional LSTM and its output layer over `[decoder state; context;
+  previous embedding]`. The dataset is small (short, everyday sentences), so the larger recurrent model still has the
+  edge; the Transformer gained the most from extra width (§5), which points the same way.
+* Beam search helps both models by about 1.3–2 BLEU over greedy decoding.
+* In the step 2 examples, the remaining Transformer errors are mostly valid paraphrases ("he s a cat person" for
+  "he s a cat lover", "i m not unhappy" for "i m not miserable"), which BLEU scores as errors. A real failure from the
+  live test: "Il fait très beau aujourd'hui." → "he is a very good today ."
+
 ---
 
 ## 6. How to run and reproduce
 
-### 6.1 Live test with the committed checkpoint (about 2 minutes, no training)
-1. Open `NLP_Lab_3_Seq2Seq_NMT.ipynb` in Google Colab (a GPU is optional for this).
+### 6.1 Results and live test with the committed checkpoint (no training)
+1. Open `NLP_Lab_3_Seq2Seq_NMT.ipynb` in Google Colab (a GPU is optional, but it makes the BLEU step much faster).
 2. The repository is private, so Colab can't download the checkpoint by itself. In the **Files** panel, create
    a folder `checkpoints` and upload `checkpoints/transformer_hidden_128.pt` into it.
    (Running the notebook locally from a clone needs no upload.)
-3. Run Sections 0–6, then the last cell (**Live test from the saved checkpoint**):
+3. Run Sections 0–5 and the Section 6 function cell (`beam_search_decode`, ...). Skip the Part 2 run cells
+   (they train the 5 LSTM runs) and Section 7.1 (the sweep, which keeps its recorded outputs), then run
+   **Section 7.2**. Step 1 loads the checkpoint, step 2 prints the test BLEU, and step 5 is the live test:
    ```python
-   live_model = load_transformer("./checkpoints/transformer_hidden_128.pt")
-   translate(live_model, "Je ne suis pas fatigué.")
+   translate_tf("Je ne suis pas fatigué.")
    ```
    Inputs work best when they resemble the training data: short, everyday sentences.
+   With **Run all**, the interactive demo at the end of Section 6 waits for input: type `quit` to continue.
 
-### 6.2 Full reproduction (about 35–45 min on a Colab T4)
-1. **Runtime → Change runtime type → T4 GPU**, then **Runtime → Run all.**
-2. Section 0 installs packages and downloads the dataset and tokenizers from the lab Google Drive folder.
-   Section 7 runs the sweep, picks the final model, and prints test BLEU, plots and demo translations.
-3. Every run is seeded (`set_seed(42)`), so results are reproducible up to GPU nondeterminism. Checkpoints are
-   written to `./checkpoints/transformer_<run>.pt`; only the final one is tracked by git.
-
-**Smoke test (a few minutes):** set `QUICK_RUN = True` at the top of Section 7 (2,000 training pairs, 1 epoch per run).
+### 6.2 Reproduction
+* **Final model only (about 2 min on a Colab T4):** set `RETRAIN_TRANSFORMER = True` in Section 7.2 step 1. It trains
+  the final configuration with the same seed, data order and initialization as the original run, and saves it to
+  `checkpoints/transformer_retrained.pt` (the committed checkpoint is never overwritten). Results match up to GPU
+  nondeterminism.
+* **The whole sweep (about 35–45 min):** run the cells of Section 7.1. They run the 12 stage-1 runs and the
+  combined run, pick the final model and print the test BLEU of the baseline and the final model. This replaces the
+  recorded outputs and rewrites `checkpoints/transformer_*.pt` (including `transformer_hidden_128.pt`, retrained with
+  the same seed). `QUICK_RUN = True` in the first 7.1 cell is a few-minute smoke test (2,000 training pairs, 1 epoch
+  per run). Every run is seeded (`set_seed(42)`).
 
 ---
 
@@ -296,10 +337,17 @@ spread out, mixing context into every source token.
 | Checkpoint save/load | every evaluation in Section 7 reloads the model from disk via `load_transformer` (architecture rebuilt from the stored config) | ✔ the reloaded models give the reported BLEU; stored epoch/val loss match the training log |
 | End-to-end | Kaggle smoke run, then two full Colab runs | ✔ The smoke run exposed a cell-ordering bug: the sweep used BLEU before Section 6 defined it, so the experiments moved to Section 7. The first full run exposed the `▁` decoding bug (BLEU ≈ 0.06). After both fixes: test BLEU 54.85. |
 | Normalization / detokenization | `normalize_french` and the `▁` join checked locally on sample strings | ✔ `"J’ai été là, non?"` → `j ai ete la , non ?` |
+| Current Section 7 | run locally with the notebook's real code, stand-in tokenizers and a 10-sentence stand-in dataset: the whole 7.1 sweep (12 runs + stage 2 + the test-BLEU cell) with the current shared functions, then 7.2 with the committed checkpoint: loading, retraining (`RETRAIN_TRANSFORMER = True`), BLEU at beam 1/4/5, both heatmap cells, the comparison with and without LSTM results, the live test | ✔ every cell runs and every figure is saved. Then run in Colab on a T4 with the real data: test BLEU 52.87 / 54.89 / 54.95 at beam 1 / 4 / 5 (§5.5). |
 
-**Differences between the committed notebook and the executed copy in `results/`.** After the run, the
-live-test code was reorganized. No model, training or evaluation logic changed:
-* `load_transformer` moved from the Section 7 results cell to Section 4, next to `load_checkpoint`.
-* `translate(model, text)` moved to Section 6 (it was `translate(text, model=None)` in the demo cell), and
-  `live_translate_demo` now uses it, so both models get the same input normalization.
-* A final "Live test from the saved checkpoint" cell was added (§6.1).
+**Differences between the current notebook and the executed copy in `results/`.** Sections 1–4 (data, model,
+training, checkpoints) are unchanged, except that the Section 0 download check now looks for three specific files.
+Since that run:
+* `load_transformer` moved from the old Section 7 results cell to Section 4, next to `load_checkpoint`.
+* Part 2 was added (Sections 5–6, Person 3). It replaced the Section 6 beam search / BLEU / plotting functions with the
+  current implementation (§3.6), removed `translate(model, text)`, and removed the old Section 7.
+* Section 7 was then rebuilt by merging that run back in. **7.1** holds the original sweep cells (stage 1, stage 2, the
+  baseline/final test BLEU) with their recorded outputs; their code runs unchanged with the current functions. The
+  test-BLEU numbers in 7.1 were produced with the original beam search, so re-running that cell can change them
+  slightly. The original attention and live-test cells were left out, because they call functions Part 2 replaced.
+  **7.2** reloads (or retrains) the final model and evaluates it with the current shared functions (§5.5).
+* The outputs of the Section 1 data check and the Section 3 sanity checks also come from that run (same code).
