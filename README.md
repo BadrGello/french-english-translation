@@ -1,61 +1,57 @@
-# CSE: NLP — Lab 3: Sequence-to-Sequence Models (NMT)
+# French to English translation
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/BadrGello/Natural-Language-Processing-Lab-3/blob/main/NLP_Lab_3_Seq2Seq_NMT.ipynb)
+Two models that translate short French sentences into English, built in PyTorch and tested on the same sentences:
 
-French → English Neural Machine Translation implementing both a **from-scratch Encoder–Decoder Transformer** and a **Bi-LSTM + Additive Attention** model inside a single Google Colab notebook: [`NLP_Lab_3_Seq2Seq_NMT.ipynb`](./NLP_Lab_3_Seq2Seq_NMT.ipynb).
+- a **Transformer** written from scratch, attention included
+- a **bidirectional LSTM** with attention
 
----
+[Open the notebook in Colab](https://colab.research.google.com/github/BadrGello/french-english-translation/blob/main/NLP_Lab_3_Seq2Seq_NMT.ipynb)
 
-## Team Division (3 Members — 2 on Start/Transformer, 1 on Bi-LSTM & Evaluation)
+## Results
 
-| Member | Notebook Sections | Scope |
-| :--- | :--- | :--- |
-| **Person 1** *(Start + Transformer Part 1A)* | **Sections 1 & 2** | `NMTDataset`, BPE tokenization (`text_fr` → `text_en`), `collate_nmt_batch`, padding & causal masks, `TokenAndPositionalEmbedding` (learned positional embeddings, no dropout), vectorized `MultiHeadAttention` from scratch (no `nn.MultiheadAttention` / `scaled_dot_product_attention`, no attention dropout). |
-| **Person 2** *(Transformer Part 1B + Shared Training)* | **Sections 3, 4 & 6** | `TransformerEncoderLayer`, `TransformerDecoderLayer`, `TransformerNMT` with decoder weight tying (`output_proj.weight = token_emb.weight`), shared training/validation loop (`ignore_index=PAD_ID_EN`), checkpoint save/load, Part 1 baseline + hyperparameter experiments, Transformer results (**Section 6**). |
-| **Person 3** *(Part 2 Bi-LSTM + Beam Search & Eval)* | **Sections 5, 7 & 8** | shared `beam_search_decode`, BLEU evaluation, attention visualization heatmaps, live demo helper (Section 5); `AdditiveAttention` (Bahdanau), `Seq2SeqLSTM` (Bi-LSTM encoder, linear state init projection, unidirectional LSTM decoder, combined output layer) (Section 7); Part 2 baseline + hyperparameter experiments and results (Section 8). |
-| **All** | **Section 9** | Comparison of the two models and the interactive live demo. |
+BLEU score on 486 test sentences (higher is better):
 
----
+| Model | Parameters | Greedy | Beam search |
+|---|---|---|---|
+| Transformer | 2.2 million | 52.87 | 54.89 |
+| Bi-LSTM with attention | 16.0 million | 58.03 | **59.37** |
 
-## Shared Model Contract
+The LSTM wins, but it is about 7 times bigger, so this isn't a fair fight between the two designs.
 
-Both `TransformerNMT` and `Seq2SeqLSTM` expose the exact same 3 methods so training, checkpointing, Beam Search, BLEU, and visualization work without modification across both architectures:
+Some translations from the Transformer:
 
-1. `logits, attn_info = model(src_ids, tgt_in_ids, src_pad_mask)`
-2. `enc_state = model.encode(src_ids, src_pad_mask)`
-3. `next_logits, dec_state, step_attn = model.decode_step(tgt_prefix_ids, enc_state, src_pad_mask, dec_state)`
-4. Only for models with a recurrent decoder state (the LSTM): `dec_state = model.reorder_dec_state(dec_state, beam_idx)` — used by beam search to keep the state of the surviving beams.
+| French | Our translation | Expected |
+|---|---|---|
+| je vais prendre ma voiture . | i m going to take my car . | the same |
+| il n est pas idiot . | he s no fool . | he is not stupid . |
+| Il fait très beau aujourd'hui. | he is a very good today . | (wrong: it means "the weather is lovely today") |
 
-## Status & Results
+## What we learned
 
-| Part | Status | Test BLEU | Details |
-| :--- | :--- | ---: | :--- |
-| 1. Transformer | **done**: model and training in Sections 1–4, experiments and results in Section 6 | **54.89** (beam 4), 54.95 (beam 5); greedy 52.87; lab baseline config: 45.00 | [`TRANSFORMER_PART.md`](./TRANSFORMER_PART.md) |
-| 2. Bi-LSTM + attention | **done**: Section 7 (model), Section 8 (experiments, BLEU, heatmaps) | **59.37** (beam 4); greedy 58.03 | Section 8 outputs in the notebook, `results/lstm_*` |
+- **Size mattered most.** Making the Transformer four times wider raised its validation BLEU from 41.87 to 55.52. Nothing else came close.
+- **Good changes don't always add up.** Nine settings each beat the baseline. Used together, the model learned nothing and scored 0, most likely because the learning rate was too high for the bigger model.
+- **Training longer didn't help.** In the 30-epoch run, the validation loss was lowest around epoch 12 and then got worse.
 
-Both models are scored with the **same** beam search and BLEU code (Section 5). At beam 4 the Bi-LSTM is about 4.5 BLEU
-ahead (59.37 vs 54.89), with about 7 times as many parameters (16.0M vs 2.2M); see
-Section 9 of the notebook and [`TRANSFORMER_PART.md` §5.5](./TRANSFORMER_PART.md). Section 6.1 also keeps the Transformer's original test scores
-(54.85 at beam 5, measured before Part 2 with the earlier beam search).
+This is where the Transformer looks in the French sentence as it writes each English word:
 
-## Repository Layout
+![Attention heatmaps, one per head](results/transformer_cross_attention_heads.png)
 
-| Path | Contents |
-| :--- | :--- |
-| `NLP_Lab_3_Seq2Seq_NMT.ipynb` | the team notebook. Order: setup (0) → Part 1 Transformer (1–4) → shared beam search / BLEU / plots (5) → Part 1 results (6) → Part 2 Bi-LSTM (7–8) → comparison & live demo (9). Recorded outputs: Section 8 from Person 3's run; Section 6.1 (Transformer sweep) and the Section 1/3 checks from the original Transformer run; Section 6.2 from a Colab T4 run with the committed checkpoint. |
-| `TRANSFORMER_PART.md` | Part 1 walkthrough: design, assumptions, experiments, results, tests |
-| `checkpoints/transformer_hidden_128.pt` | trained final Transformer (the only tracked checkpoint) |
-| `results/NLP_Lab_3_Seq2Seq_NMT_executed.ipynb` | the full executed Colab run of the notebook **before Part 2 was added** (its sweep cells and outputs are now merged into Section 6.1) |
-| `results/transformer_*.png` | Transformer figures (loss curves, attention) |
-| `results/lstm_*` | Bi-LSTM attention heatmaps, per-epoch experiment log, checkpoint reload check |
+## Data
 
----
+8,701 sentence pairs for training, 485 for validation and 486 for testing. They are short, lowercase and have no accents, so long or formal sentences come out badly.
 
-## Running on Google Colab
+## Run it
 
-1. Open `NLP_Lab_3_Seq2Seq_NMT.ipynb` in **Google Colab** with a **T4 GPU** runtime (`Runtime → Change runtime type → T4 GPU`).
-2. Run **Section 0** — it automatically downloads `parallel_en_fr_corpus`, `tokenizer_fr`, and `tokenizer_en` from the lab Google Drive folder and initializes `TransformerConfig` and `LSTMConfig`.
-3. **Transformer results and live test without training:** upload `checkpoints/transformer_hidden_128.pt` into a `checkpoints/` folder in Colab's Files panel (the repo is private). Run Sections 0–5, skip Section 6.1 (the sweep, which keeps its recorded outputs), then run **Section 6.2**. Sections 7–9 (Bi-LSTM, comparison, demo) are not needed for this. Without the uploaded file, 6.2 retrains the final configuration (about 2 min on a T4). See [`TRANSFORMER_PART.md` §6](./TRANSFORMER_PART.md#6-how-to-run-and-reproduce).
-   - **Run all** reruns everything and replaces the recorded outputs: 35–45 min for the Transformer sweep in 6.1 plus about 10 min for the 5 LSTM runs. The last cell is the interactive demo of both models (Section 9): type French sentences, then `quit` to stop.
-4. To avoid `.ipynb` merge conflicts while working in parallel:
-   - Each member edits **only their assigned sections** (Sections `1–2`, `3–4`, or `5–6`) and clears cell outputs (`Edit → Clear all outputs`) before committing.
+1. Open the notebook in Colab and choose a T4 GPU.
+2. Run sections 0 to 5. This downloads the data and sets up the Transformer.
+3. To use our trained Transformer, run this in a new cell, then run section 6.2. Without it, the model trains again in about 2 minutes.
+
+   ```
+   !wget -nc -P checkpoints https://github.com/BadrGello/french-english-translation/raw/main/checkpoints/transformer_hidden_128.pt
+   ```
+
+4. Sections 7 to 9 train the LSTM (about 10 minutes) and let you type your own sentences.
+
+## Made by
+
+Badr Elsayed, Abdelrahman Amgad and Braa Mostafa, for an NLP course at Alexandria University.

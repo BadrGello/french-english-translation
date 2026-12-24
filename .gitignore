@@ -11,7 +11,4 @@ checkpoints/*
 .ipynb_checkpoints/
 __pycache__/
 *.pyc
-PERSON1_STUDY_GUIDE.pdf
-PERSON1_STUDY_GUIDE.md
-TRANSFORMER_STUDY_GUIDE.pdf
-TRANSFORMER_STUDY_GUIDE.md
+*_STUDY_GUIDE.*
